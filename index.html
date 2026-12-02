@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <title>Course File Generator</title>
   <script src="./pdf-lib.min.js"></script>
+  <script src="./jszip.min.js"></script>
   <style>
-    body { font-family: Arial, sans-serif; max-width: 600px; margin: 40px auto; padding: 0 16px; color: #222; }
+    body { font-family: Arial, sans-serif; max-width: 660px; margin: 36px auto; padding: 0 16px; color: #222; }
     .box { border: 1px solid #ddd; border-radius: 8px; padding: 24px; background: #fafafa; }
     .privacy-badge {
       background: #dafbe1;
@@ -17,21 +18,31 @@
       margin-bottom: 18px;
       line-height: 1.4;
     }
-    label { font-weight: bold; display: block; margin-top: 16px; }
+    .ai-box {
+      background: #f0f6fc;
+      border: 1px solid #b6d4fe;
+      border-radius: 6px;
+      padding: 14px;
+      margin-top: 16px;
+    }
+    label { font-weight: bold; display: block; margin-top: 14px; }
     label.inline-check { font-weight: normal; margin-top: 10px; cursor: pointer; }
     input[type="file"], select, input[type="text"] { width: 100%; padding: 8px; margin-top: 6px; box-sizing: border-box; }
     button.primary { margin-top: 20px; width: 100%; padding: 12px; font-size: 16px; background: #0969da; color: white; border: none; border-radius: 6px; cursor: pointer; }
     button.primary:hover { background: #0757b5; }
+    button.primary:disabled { background: #8c959f; cursor: not-allowed; }
     #previewContainer { margin-top: 16px; display: none; }
     #previewHeader { font-size: 14px; font-weight: bold; margin-bottom: 6px; color: #0969da; }
-    #previewList { max-height: 220px; overflow-y: auto; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 8px 12px; font-size: 13px; }
+    #previewList { max-height: 210px; overflow-y: auto; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 8px 12px; font-size: 13px; }
     .file-item { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #eee; gap: 8px; }
     .file-item:last-child { border-bottom: none; }
     .file-path { word-break: break-all; }
     .tag-unnumbered { font-size: 11px; background: #fff8c5; border: 1px solid #d4a72c; color: #633c01; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
+    .tag-start { font-size: 11px; background: #ddf4ff; border: 1px solid #54aeff; color: #0969da; padding: 1px 6px; border-radius: 4px; margin-left: 6px; }
     .remove-btn { background: none; border: none; color: #cf222e; font-weight: bold; cursor: pointer; font-size: 14px; padding: 2px 6px; }
     .remove-btn:hover { background: #ffebe9; border-radius: 4px; }
-    #status { margin-top: 16px; font-size: 14px; }
+    #status { margin-top: 16px; font-size: 14px; line-height: 1.5; }
+    #aiProgress { margin-top: 8px; font-size: 12px; color: #0969da; }
   </style>
 </head>
 <body>
@@ -39,10 +50,10 @@
     <h2 style="margin-top:0;">Course File Generator</h2>
 
     <div class="privacy-badge">
-      🔒 <b>100% Private &amp; Offline Processing:</b> Your PDFs are merged directly inside your own browser. No files or data are ever uploaded to any server or cloud.
+      🔒 <b>100% Private &amp; Local AI Processing:</b> Both PDF merging and WebLLM index filling run strictly inside your own browser. No files or data are ever uploaded to any server or cloud.
     </div>
 
-    <label>1. Select Folder (includes all subfolders):</label>
+    <label>1. Select Course Folder (includes all subfolders):</label>
     <input type="file" id="folderInput" webkitdirectory directory multiple onchange="loadFiles()">
 
     <label>2. Sort Order:</label>
@@ -56,7 +67,24 @@
       <div id="previewList"></div>
     </div>
 
-    <label>3. Output File Name:</label>
+    <div class="ai-box">
+      <div style="font-weight:bold; color:#0969da;">🤖 Optional: Auto-Fill Index Page (.docx) with WebLLM</div>
+      <div style="font-size:12px; color:#444; margin-top:4px;">
+        Upload your index Word file (<code>.docx</code>). WebLLM will match each row in your index table to the merged PDFs and fill in the exact page numbers.
+      </div>
+
+      <label style="margin-top:10px;">Select Index File (.docx):</label>
+      <input type="file" id="indexDocxInput" accept=".docx">
+
+      <label style="margin-top:10px;">WebLLM Local Model:</label>
+      <select id="webllmModel">
+        <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Llama-3.2-1B-Instruct (~880 MB, Fastest)</option>
+        <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen2.5-1.5B-Instruct (~1.6 GB, Higher Accuracy)</option>
+      </select>
+      <div id="aiProgress"></div>
+    </div>
+
+    <label>3. Output PDF File Name:</label>
     <input type="text" id="outName" value="Course_File.pdf">
 
     <label class="inline-check">
@@ -64,28 +92,36 @@
     </label>
 
     <label class="inline-check">
-      <input type="checkbox" id="addPageNumbers" checked> Add continuous page numbers at bottom center (skips <code>1.Leaf.pdf</code> &amp; <code>*.Leaf.pdf</code>)
+      <input type="checkbox" id="addPageNumbers" checked> Add continuous page numbers starting from <code>1.Individual_TT.pdf</code> (skips <code>1.Leaf.pdf</code> &amp; <code>*.Leaf.pdf</code>)
     </label>
 
-    <button class="primary" onclick="mergePDFs()">Generate Course File PDF</button>
+    <button class="primary" id="generateBtn" onclick="generateCourseFile()">Generate Course File PDF</button>
     <div id="status"></div>
   </div>
 
-  <script>
-    let selectedPdfFiles = [];
+  <script type="module">
+    import * as webllm from "https://esm.run";
 
-    function isExcludedFromNumbering(file) {
-      // Matches "1.Leaf.pdf", "2.Leaf.pdf", "Leaf.pdf", etc. regardless of folder or capitalization
+    let selectedPdfFiles = [];
+    let cachedEngine = null;
+    let cachedModelId = null;
+
+    function isStartFile(file) {
+      const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
+      return baseName === "1.individual_tt";
+    }
+
+    function isLeafDivider(file) {
       const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
       return baseName === "1.leaf" || baseName === "leaf" || baseName.endsWith(".leaf");
     }
 
-    function loadFiles() {
+    window.loadFiles = function() {
       const input = document.getElementById("folderInput");
       document.getElementById("status").innerHTML = "";
       selectedPdfFiles = Array.from(input.files).filter(f => f.name.toLowerCase().endsWith(".pdf"));
       renderPreview();
-    }
+    };
 
     function getSortedFiles() {
       const sortBy = document.getElementById("sortBy").value;
@@ -100,14 +136,14 @@
       return copy;
     }
 
-    function removeFile(indexInSorted) {
+    window.removeFile = function(indexInSorted) {
       const sorted = getSortedFiles();
       const target = sorted[indexInSorted];
       selectedPdfFiles = selectedPdfFiles.filter(f => f !== target);
       renderPreview();
-    }
+    };
 
-    function renderPreview() {
+    window.renderPreview = function() {
       const container = document.getElementById("previewContainer");
       const header = document.getElementById("previewHeader");
       const list = document.getElementById("previewList");
@@ -118,14 +154,23 @@
       }
 
       const sorted = getSortedFiles();
+      const hasStartFile = sorted.some(isStartFile);
+      let numberingActive = !hasStartFile;
+
       container.style.display = "block";
       header.textContent = `Preview (${sorted.length} PDF${sorted.length > 1 ? "s" : ""} in merge order):`;
 
       list.innerHTML = sorted.map((file, idx) => {
         const displayPath = file.webkitRelativePath || file.name;
-        const badge = isExcludedFromNumbering(file)
-          ? `<span class="tag-unnumbered">No page #</span>`
-          : "";
+        let badge = "";
+
+        if (isStartFile(file)) {
+          numberingActive = true;
+          badge = `<span class="tag-start">Page 1 starts here</span>`;
+        } else if (!numberingActive || isLeafDivider(file)) {
+          badge = `<span class="tag-unnumbered">No page #</span>`;
+        }
+
         return `
           <div class="file-item">
             <span class="file-path"><b>${idx + 1}.</b> ${displayPath}${badge}</span>
@@ -133,92 +178,56 @@
           </div>
         `;
       }).join("");
-    }
+    };
 
-    async function mergePDFs() {
-      const status = document.getElementById("status");
-      const normalize = document.getElementById("normalize").checked;
-      const addPageNumbers = document.getElementById("addPageNumbers").checked;
-      let outName = document.getElementById("outName").value.trim() || "Course_File.pdf";
-      if (!outName.toLowerCase().endsWith(".pdf")) outName += ".pdf";
-
-      if (typeof PDFLib === "undefined") {
-        status.innerHTML = '<span style="color:red;"><b>Error:</b> PDF library failed to load. Please refresh the page.</span>';
-        return;
+    async function fillDocxIndexWithWebLLM(docxFile, sectionMap, modelId, progressEl) {
+      if (typeof JSZip === "undefined") {
+        throw new Error("jszip.min.js is missing from your repository. Please upload jszip.min.js first.");
       }
 
-      const pdfFiles = getSortedFiles();
-
-      if (pdfFiles.length === 0) {
-        status.innerHTML = '<span style="color:red;">Please select a folder containing at least one PDF file.</span>';
-        return;
+      if (!navigator.gpu) {
+        throw new Error("WebGPU is not supported in this browser. Please use an up-to-date Chrome or Edge browser.");
       }
 
-      status.textContent = `Merging ${pdfFiles.length} PDFs... Please wait.`;
-
-      try {
-        const mergedPdf = await PDFLib.PDFDocument.create();
-        const targetWidth = 595.28;
-        const pageNumberFlags = [];
-
-        for (const file of pdfFiles) {
-          const skipNumber = isExcludedFromNumbering(file);
-          const bytes = await file.arrayBuffer();
-          const pdf = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
-          const pages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
-
-          for (const page of pages) {
-            if (normalize) {
-              const { width } = page.getSize();
-              if (width > 0) {
-                const scaleFactor = targetWidth / width;
-                if (Math.abs(scaleFactor - 1.0) > 0.05) {
-                  page.scale(scaleFactor, scaleFactor);
-                }
-              }
-            }
-            mergedPdf.addPage(page);
-            pageNumberFlags.push(!skipNumber);
+      if (!cachedEngine || cachedModelId !== modelId) {
+        progressEl.textContent = `Loading WebLLM (${modelId})... First run downloads model weights to browser cache.`;
+        cachedEngine = await webllm.CreateMLCEngine(modelId, {
+          initProgressCallback: (report) => {
+            progressEl.textContent = report.text;
           }
-        }
-
-        // Stamp continuous "Page X of Y" skipping 1.Leaf.pdf and continuing seamlessly
-        if (addPageNumbers) {
-          const font = await mergedPdf.embedFont(PDFLib.StandardFonts.Helvetica);
-          const allPages = mergedPdf.getPages();
-          const totalNumberedPages = pageNumberFlags.filter(Boolean).length;
-          const fontSize = 9;
-          let currentNumber = 0;
-
-          allPages.forEach((page, index) => {
-            if (!pageNumberFlags[index]) return;
-            currentNumber += 1;
-
-            const { width } = page.getSize();
-            const label = `Page ${currentNumber} of ${totalNumberedPages}`;
-            const textWidth = font.widthOfTextAtSize(label, fontSize);
-            page.drawText(label, {
-              x: (width - textWidth) / 2,
-              y: 14,
-              size: fontSize,
-              font: font,
-              color: PDFLib.rgb(0.25, 0.25, 0.25),
-            });
-          });
-        }
-
-        const mergedBytes = await mergedPdf.save();
-        const blob = new Blob([mergedBytes], { type: "application/pdf" });
-        const link = document.createElement("a");
-        link.href = URL.createObjectURL(blob);
-        link.download = outName;
-        link.click();
-
-        status.innerHTML = `<span style="color:green;"><b>Done!</b> Merged ${pdfFiles.length} PDFs (${mergedPdf.getPageCount()} total pages) into <b>${outName}</b>.</span>`;
-      } catch (err) {
-        status.innerHTML = `<span style="color:red;"><b>Error:</b> ${err.message}</span>`;
+        });
+        cachedModelId = modelId;
       }
-    }
-  </script>
-</body>
-</html>
+
+      progressEl.textContent = "Reading .docx index table and matching sections with WebLLM...";
+      const arrayBuffer = await docxFile.arrayBuffer();
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const docXmlStr = await zip.file("word/document.xml").async("string");
+
+      const parser = new DOMParser();
+      const xmlDoc = parser.parseFromString(docXmlStr, "application/xml");
+      const rows = Array.from(xmlDoc.getElementsByTagName("w:tr"));
+
+      const entriesToMatch = [];
+      const rowTargets = [];
+
+      rows.forEach((row) => {
+        const cells = Array.from(row.getElementsByTagName("w:tc"));
+        if (cells.length < 2) return;
+
+        const cellTexts = cells.map(c => c.textContent.trim());
+        const combinedText = cellTexts.join(" ").toLowerCase();
+
+        // Skip table header rows
+        if (combinedText.includes("particulars") || combinedText.includes("page no") || combinedText.includes("sl. no") || combinedText.includes("s.no")) {
+          return;
+        }
+
+        const titleText = cellTexts.slice(0, -1).filter(Boolean).join(" - ");
+        if (!titleText) return;
+
+        entriesToMatch.push({ id: entriesToMatch.length, title: titleText });
+        rowTargets.push(cells[cells.length - 1]);
+      });
+
+      if (entriesToMatch.length === 0) {
