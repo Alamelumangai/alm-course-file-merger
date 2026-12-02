@@ -1,9 +1,11 @@
-<!DOCTYPE html>
+ <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <title>Folder & Subfolder PDF Merger</title>
-  <script src="https://unpkg.com"></script>
+  <!-- Primary CDN (jsDelivr) + Automatic Fallback (Cloudflare cdnjs) -->
+  <script src="https://jsdelivr.net"
+          onerror="this.onerror=null;this.src='https://cloudflare.com';"></script>
   <style>
     body { font-family: Arial, sans-serif; max-width: 560px; margin: 50px auto; padding: 0 16px; color: #222; }
     .box { border: 1px solid #ddd; border-radius: 8px; padding: 24px; background: #fafafa; }
@@ -48,7 +50,11 @@
       let outName = document.getElementById("outName").value.trim() || "Merged_Output.pdf";
       if (!outName.toLowerCase().endsWith(".pdf")) outName += ".pdf";
 
-      // Filter only PDF files from selected folder and subfolders
+      if (typeof PDFLib === "undefined") {
+        status.innerHTML = '<span style="color:red;"><b>Error:</b> PDF library failed to load. Please check your internet connection or refresh the page.</span>';
+        return;
+      }
+
       const pdfFiles = Array.from(input.files).filter(f => f.name.toLowerCase().endsWith(".pdf"));
 
       if (pdfFiles.length === 0) {
@@ -56,7 +62,6 @@
         return;
       }
 
-      // Sort files
       if (sortBy === "explorer") {
         pdfFiles.sort((a, b) =>
           (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true, sensitivity: "base" })
@@ -69,7 +74,7 @@
 
       try {
         const mergedPdf = await PDFLib.PDFDocument.create();
-        const targetWidth = 595.28; // Standard A4 width in points
+        const targetWidth = 595.28;
 
         for (const file of pdfFiles) {
           const bytes = await file.arrayBuffer();
@@ -105,3 +110,5 @@
   </script>
 </body>
 </html>
+
+    
