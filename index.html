@@ -42,7 +42,7 @@
     .remove-btn { background: none; border: none; color: #cf222e; font-weight: bold; cursor: pointer; font-size: 14px; padding: 2px 6px; }
     .remove-btn:hover { background: #ffebe9; border-radius: 4px; }
     #status { margin-top: 16px; font-size: 14px; line-height: 1.5; }
-    #aiProgress { margin-top: 8px; font-size: 12px; color: #0969da; }
+    #aiProgress { margin-top: 8px; font-size: 12px; color: #0969da; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -50,7 +50,7 @@
     <h2 style="margin-top:0;">Course File Generator</h2>
 
     <div class="privacy-badge">
-      🔒 <b>100% Private &amp; Local AI Processing:</b> Both PDF merging and WebLLM index filling run strictly inside your own browser. No files or data are ever uploaded to any server or cloud.
+      🔒 <b>100% Private &amp; Local AI Processing:</b> Both PDF merging and WebLLM index filling run strictly inside your own browser. Zero files or data are ever uploaded to any server or cloud.
     </div>
 
     <label>1. Select Course Folder (includes all subfolders):</label>
@@ -70,7 +70,7 @@
     <div class="ai-box">
       <div style="font-weight:bold; color:#0969da;">🤖 Optional: Auto-Fill Index Page (.docx) with WebLLM</div>
       <div style="font-size:12px; color:#444; margin-top:4px;">
-        Upload your index Word file (<code>.docx</code>). WebLLM will match each row in your index table to the merged PDFs and fill in the exact page numbers.
+        Upload your index Word file (<code>.docx</code>). WebLLM (with automatic offline fallback) will match each row in your index table and fill in the exact page numbers.
       </div>
 
       <label style="margin-top:10px;">Select Index File (.docx):</label>
@@ -99,9 +99,7 @@
     <div id="status"></div>
   </div>
 
-  <script type="module">
-    import * as webllm from "https://esm.run";
-
+  <script>
     let selectedPdfFiles = [];
     let cachedEngine = null;
     let cachedModelId = null;
@@ -116,12 +114,12 @@
       return baseName === "1.leaf" || baseName === "leaf" || baseName.endsWith(".leaf");
     }
 
-    window.loadFiles = function() {
+    function loadFiles() {
       const input = document.getElementById("folderInput");
       document.getElementById("status").innerHTML = "";
       selectedPdfFiles = Array.from(input.files).filter(f => f.name.toLowerCase().endsWith(".pdf"));
       renderPreview();
-    };
+    }
 
     function getSortedFiles() {
       const sortBy = document.getElementById("sortBy").value;
@@ -136,14 +134,14 @@
       return copy;
     }
 
-    window.removeFile = function(indexInSorted) {
+    function removeFile(indexInSorted) {
       const sorted = getSortedFiles();
       const target = sorted[indexInSorted];
       selectedPdfFiles = selectedPdfFiles.filter(f => f !== target);
       renderPreview();
-    };
+    }
 
-    window.renderPreview = function() {
+    function renderPreview() {
       const container = document.getElementById("previewContainer");
       const header = document.getElementById("previewHeader");
       const list = document.getElementById("previewList");
@@ -178,28 +176,46 @@
           </div>
         `;
       }).join("");
-    };
+    }
 
-    async function fillDocxIndexWithWebLLM(docxFile, sectionMap, modelId, progressEl) {
+    // Built-in offline fallback matcher if WebLLM CDN or WebGPU is blocked
+    function matchEntriesOffline(entriesToMatch, numberedSections) {
+      const mapping = {};
+      const tokenize = (str) => str.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(w => w.length > 1);
+
+      entriesToMatch.forEach((entry) => {
+        const entryTokens = tokenize(entry.title);
+        let bestSection = null;
+        let bestScore = 0;
+
+        numberedSections.forEach((sec) => {
+          const secTokens = tokenize(sec.path);
+          let overlap = 0;
+          entryTokens.forEach(t => { if (secTokens.includes(t)) overlap += 1; });
+          const score = entryTokens.length ? overlap / entryTokens.length : 0;
+          if (score > bestScore) {
+            bestScore = score;
+            bestSection = sec;
+          }
+        });
+
+        if (bestSection && bestScore >= 0.25) {
+          mapping[String(entry.id)] = bestSection.startPage === bestSection.endPage
+            ? `${bestSection.startPage}`
+            : `${bestSection.startPage} - ${bestSection.endPage}`;
+        } else {
+          mapping[String(entry.id)] = "";
+        }
+      });
+      return mapping;
+    }
+
+    async function fillDocxIndex(docxFile, sectionMap, modelId, progressEl) {
       if (typeof JSZip === "undefined") {
         throw new Error("jszip.min.js is missing from your repository. Please upload jszip.min.js first.");
       }
 
-      if (!navigator.gpu) {
-        throw new Error("WebGPU is not supported in this browser. Please use an up-to-date Chrome or Edge browser.");
-      }
-
-      if (!cachedEngine || cachedModelId !== modelId) {
-        progressEl.textContent = `Loading WebLLM (${modelId})... First run downloads model weights to browser cache.`;
-        cachedEngine = await webllm.CreateMLCEngine(modelId, {
-          initProgressCallback: (report) => {
-            progressEl.textContent = report.text;
-          }
-        });
-        cachedModelId = modelId;
-      }
-
-      progressEl.textContent = "Reading .docx index table and matching sections with WebLLM...";
+      progressEl.textContent = "Reading .docx index table...";
       const arrayBuffer = await docxFile.arrayBuffer();
       const zip = await JSZip.loadAsync(arrayBuffer);
       const docXmlStr = await zip.file("word/document.xml").async("string");
@@ -216,18 +232,3 @@
         if (cells.length < 2) return;
 
         const cellTexts = cells.map(c => c.textContent.trim());
-        const combinedText = cellTexts.join(" ").toLowerCase();
-
-        // Skip table header rows
-        if (combinedText.includes("particulars") || combinedText.includes("page no") || combinedText.includes("sl. no") || combinedText.includes("s.no")) {
-          return;
-        }
-
-        const titleText = cellTexts.slice(0, -1).filter(Boolean).join(" - ");
-        if (!titleText) return;
-
-        entriesToMatch.push({ id: entriesToMatch.length, title: titleText });
-        rowTargets.push(cells[cells.length - 1]);
-      });
-
-      if (entriesToMatch.length === 0) {
