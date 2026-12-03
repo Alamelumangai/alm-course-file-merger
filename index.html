@@ -26,7 +26,7 @@
     button.primary:disabled { background: #8c959f; cursor: not-allowed; }
     #previewContainer { margin-top: 16px; display: none; }
     #previewHeader { font-size: 14px; font-weight: bold; margin-bottom: 6px; color: #0969da; }
-    #previewList { max-height: 220px; overflow-y: auto; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 8px 12px; font-size: 13px; }
+    #previewList { max-height: 240px; overflow-y: auto; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 8px 12px; font-size: 13px; }
     .file-item { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; border-bottom: 1px solid #eee; gap: 8px; }
     .file-item:last-child { border-bottom: none; }
     .file-path { word-break: break-all; }
@@ -45,7 +45,7 @@
       🔒 <b>100% Private &amp; Offline Processing:</b> Your PDFs are merged directly inside your own browser. No files or data are ever uploaded to any server or cloud.
     </div>
 
-    <label>1. Select Course Folder (includes all subfolders):</label>
+    <label>1. Select Folder (includes all subfolders):</label>
     <input type="file" id="folderInput" webkitdirectory directory multiple onchange="loadFiles()">
 
     <label>2. Sort Order:</label>
@@ -67,7 +67,7 @@
     </label>
 
     <label class="inline-check">
-      <input type="checkbox" id="addPageNumbers" checked> Add continuous page numbers starting from <code>Individual_TT.pdf</code> (skips <code>*.Leaf.pdf</code>)
+      <input type="checkbox" id="addPageNumbers" checked> Add continuous page numbers starting from <code>2.Individual_TT.pdf</code> (skips earlier files &amp; <code>*.Leaf.pdf</code> dividers)
     </label>
 
     <button class="primary" id="generateBtn" onclick="mergePDFs()">Generate Course File PDF</button>
@@ -77,16 +77,20 @@
   <script>
     let selectedPdfFiles = [];
 
+    function normalizeBaseName(file) {
+      return file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
+    }
+
     function isStartFile(file) {
-      // Matches "Individual_TT.pdf", "1.Individual_TT.pdf", "1. Individual_TT.pdf", etc.
-      const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
-      return baseName === "individual_tt" || baseName.endsWith(".individual_tt") || baseName.endsWith(" individual_tt");
+      // Strictly matches "2.Individual_TT.pdf" (case-insensitive, tolerant of spaces/underscores)
+      const base = normalizeBaseName(file).replace(/\s+/g, "_");
+      return base === "2.individual_tt";
     }
 
     function isLeafDivider(file) {
-      // Matches "Leaf.pdf", "1.Leaf.pdf", "2.Leaf.pdf", etc. regardless of folder or capitalization
-      const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
-      return baseName === "leaf" || baseName.endsWith(".leaf");
+      // Matches "Leaf.pdf", "1.Leaf.pdf", "2.Leaf.pdf", or any filename containing "leaf" as a divider word
+      const base = normalizeBaseName(file);
+      return base === "leaf" || base.endsWith(".leaf") || /(^|[._\-\s])leaf($|[._\-\s])/.test(base);
     }
 
     function loadFiles() {
@@ -127,8 +131,8 @@
       }
 
       const sorted = getSortedFiles();
-      const hasStartFile = sorted.some(isStartFile);
-      let numberingActive = !hasStartFile;
+      // Always start with numbering OFF until "2.Individual_TT.pdf" is reached
+      let numberingActive = false;
 
       container.style.display = "block";
       header.textContent = `Preview (${sorted.length} PDF${sorted.length > 1 ? "s" : ""} in merge order):`;
@@ -167,10 +171,14 @@
       }
 
       const pdfFiles = getSortedFiles();
-
       if (pdfFiles.length === 0) {
         status.innerHTML = '<span style="color:red;">Please select a folder containing at least one PDF file.</span>';
         return;
+      }
+
+      const foundStartFile = pdfFiles.some(isStartFile);
+      if (addPageNumbers && !foundStartFile) {
+        status.innerHTML = '<span style="color:#b45309;"><b>Warning:</b> <code>2.Individual_TT.pdf</code> was not found in the selected folder, so no page numbers were added.</span>';
       }
 
       btn.disabled = true;
@@ -181,8 +189,8 @@
         const targetWidth = 595.28;
         const pageNumberFlags = [];
 
-        const hasStartFile = pdfFiles.some(isStartFile);
-        let numberingActive = !hasStartFile;
+        // Strictly false until "2.Individual_TT.pdf" is encountered
+        let numberingActive = false;
 
         for (const file of pdfFiles) {
           if (isStartFile(file)) {
@@ -209,7 +217,6 @@
           }
         }
 
-        // Stamp continuous "Page X of Y" starting from Individual_TT.pdf and skipping *.Leaf.pdf
         if (addPageNumbers) {
           const font = await mergedPdf.embedFont(PDFLib.StandardFonts.Helvetica);
           const allPages = mergedPdf.getPages();
@@ -241,7 +248,8 @@
         link.download = outName;
         link.click();
 
-        status.innerHTML = `<span style="color:green;"><b>Done!</b> Merged ${pdfFiles.length} PDFs (${mergedPdf.getPageCount()} total pages) into <b>${outName}</b>.</span>`;
+        const numberedCount = pageNumberFlags.filter(Boolean).length;
+        status.innerHTML = `<span style="color:green;"><b>Done!</b> Merged ${pdfFiles.length} PDFs (${mergedPdf.getPageCount()} total pages, ${numberedCount} numbered pages starting from <code>2.Individual_TT.pdf</code>) into <b>${outName}</b>.</span>`;
       } catch (err) {
         status.innerHTML = `<span style="color:red;"><b>Error:</b> ${err.message}</span>`;
       } finally {
