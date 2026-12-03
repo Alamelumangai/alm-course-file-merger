@@ -43,7 +43,8 @@
     .remove-btn:hover { background: #ffebe9; border-radius: 4px; }
     #status { margin-top: 16px; font-size: 14px; line-height: 1.5; }
     #aiProgress { margin-top: 8px; font-size: 12px; color: #0969da; font-weight: bold; }
-    #extractedPreview { margin-top: 10px; font-size: 12px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: 10px; display: none; }
+    #extractedPreview { margin-top: 10px; padding: 10px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; font-size: 12.5px; display: none; }
+    #extractedPreview ul { margin: 4px 0 0 18px; padding: 0; }
   </style>
 </head>
 <body>
@@ -51,7 +52,7 @@
     <h2 style="margin-top:0;">Course File Generator</h2>
 
     <div class="privacy-badge">
-      🔒 <b>100% Private &amp; Local AI Processing:</b> PDF merging, metadata extraction from <code>Course_Plan.pdf</code>, and Index Page generation run strictly inside your own browser. Zero files ever leave your computer.
+      🔒 <b>100% Private &amp; Local AI Processing:</b> All PDF merging, <code>Course_Plan.pdf</code> extraction, and WebLLM index filling happen strictly inside your browser. Zero files leave your computer.
     </div>
 
     <label>1. Select Course Folder (includes all subfolders):</label>
@@ -69,19 +70,19 @@
     </div>
 
     <div class="ai-box">
-      <div style="font-weight:bold; color:#0969da;">🤖 Optional: Auto-Fill Index Page (.docx) from Course_Plan.pdf &amp; Prepend as Page 1</div>
+      <div style="font-weight:bold; color:#0969da;">🤖 Auto-Fill Index Page (.docx) &amp; Prepend as First Page</div>
       <div style="font-size:12px; color:#444; margin-top:4px;">
-        Extracts <b>Program</b>, <b>Semester</b>, <b>Course Code &amp; Name</b>, <b>Course In-Charge (IC)</b>, and <b>Course Instructor(s)</b> from <code>Course_Plan.pdf</code>, fills your <code>.docx</code> index page, and merges it as the <b>first page (without page numbers)</b> of <code>Course_File.pdf</code>.
+        Extracts <b>Program, Semester, Course Code &amp; Name, Course In-Charge (IC),</b> and <b>Course Instructor(s)</b> from <code>Course_Plan.pdf</code>, fills your Index <code>.docx</code>, and attaches it as the unnumbered first page of <code>Course_File.pdf</code>.
       </div>
 
-      <label style="margin-top:10px;">Select Index Page (.docx):</label>
+      <label style="margin-top:10px;">Select Index File (.docx):</label>
       <input type="file" id="indexDocxInput" accept=".docx">
 
-      <label style="margin-top:10px;">Select Course_Plan.pdf (auto-detected if inside selected folder):</label>
+      <label style="margin-top:10px;">Select Course Plan PDF (<code>Course_Plan.pdf</code>):</label>
       <input type="file" id="coursePlanInput" accept=".pdf">
-      <div id="autoDetectNote" style="font-size:11px; color:#116329; margin-top:4px;"></div>
+      <div id="autoDetectedPlan" style="font-size:11.5px; color:#116329; margin-top:4px;"></div>
 
-      <label style="margin-top:10px;">WebLLM Local Model (with automatic offline fallback):</label>
+      <label style="margin-top:10px;">WebLLM Local Model:</label>
       <select id="webllmModel">
         <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">Llama-3.2-1B-Instruct (~880 MB, Fastest)</option>
         <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Qwen2.5-1.5B-Instruct (~1.6 GB, Higher Accuracy)</option>
@@ -107,30 +108,9 @@
 
   <script>
     let selectedPdfFiles = [];
-    let autoDetectedCoursePlan = null;
+    let autoDetectedPlanFile = null;
     let cachedEngine = null;
     let cachedModelId = null;
-
-    async function ensureLibrariesLoaded() {
-      if (typeof PDFLib === "undefined") {
-        await new Promise((resolve, reject) => {
-          const s = document.createElement("script");
-          s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
-          s.onload = resolve;
-          s.onerror = () => reject(new Error("pdf-lib.min.js failed to load. Ensure pdf-lib.min.js is uploaded in your GitHub repository alongside index.html."));
-          document.head.appendChild(s);
-        });
-      }
-      if (typeof JSZip === "undefined") {
-        await new Promise((resolve) => {
-          const s = document.createElement("script");
-          s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
-          s.onload = resolve;
-          s.onerror = resolve;
-          document.head.appendChild(s);
-        });
-      }
-    }
 
     function isStartFile(file) {
       const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
@@ -142,7 +122,7 @@
       return baseName === "1.leaf" || baseName === "leaf" || baseName.endsWith(".leaf");
     }
 
-    function isCoursePlanFile(file) {
+    function isCoursePlan(file) {
       const baseName = file.name.replace(/\.pdf$/i, "").trim().toLowerCase();
       return baseName === "course_plan" || baseName.includes("course_plan") || baseName.includes("course plan");
     }
@@ -152,12 +132,12 @@
       document.getElementById("status").innerHTML = "";
       selectedPdfFiles = Array.from(input.files).filter(f => f.name.toLowerCase().endsWith(".pdf"));
 
-      autoDetectedCoursePlan = selectedPdfFiles.find(isCoursePlanFile) || null;
-      const noteEl = document.getElementById("autoDetectNote");
-      if (autoDetectedCoursePlan) {
-        noteEl.textContent = `✓ Auto-detected in folder: ${autoDetectedCoursePlan.webkitRelativePath || autoDetectedCoursePlan.name}`;
+      autoDetectedPlanFile = selectedPdfFiles.find(isCoursePlan) || null;
+      const detectedEl = document.getElementById("autoDetectedPlan");
+      if (autoDetectedPlanFile) {
+        detectedEl.textContent = `✓ Auto-detected "${autoDetectedPlanFile.webkitRelativePath || autoDetectedPlanFile.name}" from your folder (you can also override it above).`;
       } else {
-        noteEl.textContent = "";
+        detectedEl.textContent = "";
       }
 
       renderPreview();
@@ -220,102 +200,156 @@
       }).join("");
     }
 
-    async function extractTextFromPdfBytes(arrayBuffer) {
+    async function extractTextFromPdf(pdfFile) {
+      const arrayBuffer = await pdfFile.arrayBuffer();
       const bytes = new Uint8Array(arrayBuffer);
-      let binary = "";
-      for (let i = 0; i < bytes.length; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
+      const latin1 = new TextDecoder("latin1").decode(bytes);
+      let collected = [];
 
-      const chunks = [];
-      const streamRegex = /stream[\r\n]+([\s\S]*?)[\r\n]+endstream/g;
+      const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
       let match;
-
-      while ((match = streamRegex.exec(binary)) !== null) {
+      while ((match = streamRegex.exec(latin1)) !== null) {
         const rawStream = match[1];
         let decoded = rawStream;
-
-        if (typeof DecompressionStream !== "undefined") {
-          try {
-            const compressed = new Uint8Array(rawStream.length);
-            for (let j = 0; j < rawStream.length; j++) compressed[j] = rawStream.charCodeAt(j);
+        try {
+          if (typeof DecompressionStream !== "undefined") {
+            const streamBytes = new Uint8Array(rawStream.length);
+            for (let i = 0; i < rawStream.length; i++) streamBytes[i] = rawStream.charCodeAt(i);
             const ds = new DecompressionStream("deflate");
             const writer = ds.writable.getWriter();
-            writer.write(compressed);
+            writer.write(streamBytes);
             writer.close();
             const outBuf = await new Response(ds.readable).arrayBuffer();
             decoded = new TextDecoder("latin1").decode(outBuf);
-          } catch (_) {
-            decoded = rawStream;
           }
+        } catch (e) {
+          decoded = rawStream;
         }
 
         const tjMatches = decoded.match(/\(([^()\\]|\\.)*\)\s*Tj/g) || [];
-        tjMatches.forEach(item => {
-          const inner = item.replace(/^\(|\)\s*Tj$/g, "").replace(/\\([()\\])/g, "$1");
-          if (inner.trim()) chunks.push(inner.trim());
+        tjMatches.forEach(m => {
+          const inner = m.replace(/^\(/, "").replace(/\)\s*Tj$/, "").replace(/\\([()\\])/g, "$1");
+          if (inner.trim()) collected.push(inner.trim());
         });
 
-        const tjArrayMatches = decoded.match(/\[(.*?)\]\s*TJ/g) || [];
+        const tjArrayMatches = decoded.match(/\[([\s\S]*?)\]\s*TJ/g) || [];
         tjArrayMatches.forEach(arr => {
           const parts = arr.match(/\(([^()\\]|\\.)*\)/g) || [];
-          const joined = parts.map(p => p.slice(1, -1).replace(/\\([()\\])/g, "$1")).join("");
-          if (joined.trim()) chunks.push(joined.trim());
+          const line = parts.map(p => p.slice(1, -1).replace(/\\([()\\])/g, "$1")).join("");
+          if (line.trim()) collected.push(line.trim());
         });
       }
 
-      const combined = chunks.join(" ").replace(/\s+/g, " ").trim();
-      return combined.slice(0, 6000);
+      const fullText = collected.join(" ").replace(/\s+/g, " ").trim();
+      return fullText || latin1.replace(/[^\x20-\x7E\n]/g, " ").replace(/\s+/g, " ").slice(0, 6000);
     }
 
     function extractFieldsOffline(text) {
       const grab = (patterns) => {
-        for (const regex of patterns) {
-          const m = text.match(regex);
+        for (const re of patterns) {
+          const m = text.match(re);
           if (m && m[1] && m[1].trim()) return m[1].trim();
         }
         return "";
       };
 
       const program = grab([
-        /Program(?:me)?\s*[:\-]\s*([A-Za-z0-9.&()\s\/-]{2,60}?)(?=\s+(?:Semester|Course|Academic|School|Department|Year|Batch|$))/i,
+        /Program(?:me)?\s*[:\-]\s*([A-Za-z0-9.&()\s\/-]{2,60}?)(?=\s+(?:Semester|Course|Academic|School|Department|Year|$))/i,
         /(B\.?\s*Tech[^\n,;]{0,45}|M\.?\s*Tech[^\n,;]{0,45}|BCA[^\n,;]{0,35}|MCA[^\n,;]{0,35})/i
       ]);
 
       const semester = grab([
-        /Semester\s*[:\-]\s*([A-Za-z0-9\s\/-]{1,25}?)(?=\s+(?:Course|Academic|Program|Year|Section|$))/i,
-        /((?:Odd|Even)\s+Semester\s*(?:20\d{2}[\-–]\d{2,4})?)/i,
-        /((?:I|II|III|IV|V|VI|VII|VIII|1st|2nd|3rd|4th|5th|6th|7th|8th)\s*Sem(?:ester)?)/i
+        /Semester\s*[:\-]\s*([A-Za-z0-9\s\-()]{1,35}?)(?=\s+(?:Course|Program|Academic|AY|Year|Section|$))/i,
+        /((?:Odd|Even)\s+Semester\s*(?:20\d{2}[\-–]\d{2,4})?|(?:I|II|III|IV|V|VI|VII|VIII)\s+Semester)/i
       ]);
 
       const courseCodeName = grab([
-        /Course\s*(?:Code\s*(?:&|and)\s*(?:Title|Name)|Title|Name)\s*[:\-]\s*([A-Za-z0-9\s\-&():]{4,90}?)(?=\s+(?:Course\s*In|Course\s*Instructor|Faculty|Credit|L-T-P|Semester|Program|$))/i,
-        /([A-Z]{2,4}\s*\d{3,4}\s*[\-–:]?\s*[A-Za-z][A-Za-z0-9\s&()\-]{3,70})/
+        /Course\s*Code\s*(?:&|and)\s*(?:Course\s*)?(?:Name|Title)\s*[:\-]\s*([^\n]{4,90}?)(?=\s+(?:Course\s*In|Course\s*Instructor|Faculty|Credit|L-T-P|Semester|$))/i,
+        /([A-Z]{2,4}\d{3,4}\s*[\-–:]?\s*[A-Za-z][A-Za-z0-9\s&(),\-]{3,70}?)(?=\s+(?:Course|Faculty|Instructor|In-Charge|Semester|Credit|$))/
       ]);
 
       const courseIC = grab([
-        /Course\s*(?:In[\-\s]?Charge|Coordinator)\s*(?:\(IC\))?\s*[:\-]\s*([A-Za-z.\s]{3,60}?)(?=\s+(?:Course\s*Instructor|Faculty|Instructor|Designation|Department|Program|Semester|$))/i
+        /Course\s*In[\-\s]?Charge\s*(?:\(IC\))?\s*[:\-]\s*([A-Za-z.\s,]{3,65}?)(?=\s+(?:Course\s*Instructor|Faculty|Module|Unit|Signature|Date|$))/i,
+        /\bIC\s*[:\-]\s*([A-Za-z.\s,]{3,60}?)(?=\s+(?:Course|Instructor|Faculty|$))/i
       ]);
 
       const instructors = grab([
-        /Course\s*Instructor(?:s|\(s\))?\s*[:\-]\s*([A-Za-z.,\s&]{3,120}?)(?=\s+(?:Course\s*In|Department|School|Signature|Date|Program|Semester|$))/i,
-        /Faculty\s*(?:Name|Member)?(?:s|\(s\))?\s*[:\-]\s*([A-Za-z.,\s&]{3,120}?)(?=\s+(?:Course|Department|School|Signature|Date|$))/i
+        /Course\s*Instructor(?:s|\(s\))?\s*[:\-]\s*([A-Za-z.\s,&]{3,90}?)(?=\s+(?:Course\s*In|Module|Unit|Objective|Outcome|Pre-requisite|$))/i,
+        /Faculty\s*(?:Name|Handling|Members)?\s*[:\-]\s*([A-Za-z.\s,&]{3,90}?)(?=\s+(?:Course|Module|Unit|Semester|$))/i
       ]);
 
-      return {
-        program,
-        semester,
-        course_code_and_name: courseCodeName,
-        course_in_charge: courseIC,
-        course_instructors: instructors
-      };
+      return { program, semester, courseCodeName, courseIC, instructors };
     }
 
-    function applyFieldsToDocxXml(xmlDoc, fields) {
+    async function extractFieldsWithWebLLM(planText, modelId, progressEl) {
+      if (!navigator.gpu) throw new Error("WebGPU unavailable");
+      progressEl.textContent = "Connecting to WebLLM engine...";
+      const webllm = await import("https://esm.run/@mlc-ai/web-llm");
+
+      if (!cachedEngine || cachedModelId !== modelId) {
+        progressEl.textContent = `Downloading/Loading ${modelId} (first run caches model in browser)...`;
+        cachedEngine = await webllm.CreateMLCEngine(modelId, {
+          initProgressCallback: (report) => {
+            progressEl.textContent = report.text;
+          }
+        });
+        cachedModelId = modelId;
+      }
+
+      progressEl.textContent = "Extracting course metadata from Course_Plan.pdf with WebLLM...";
+      const prompt = `Extract the following 5 fields from the Course Plan text below:
+1. "program" (e.g., B.Tech CSE)
+2. "semester" (e.g., Odd Semester 2026-27 or V Semester)
+3. "courseCodeName" (Course Code & Course Name combined, e.g., CSS2280 - C Programming and Data Structures)
+4. "courseIC" (Course In-Charge / IC name)
+5. "instructors" (Course Instructor(s) names)
+
+Course Plan text:
+"""
+${planText.slice(0, 4500)}
+"""
+
+Return ONLY a valid JSON object with keys: "program", "semester", "courseCodeName", "courseIC", "instructors". Use "" if not found.`;
+
+      const reply = await cachedEngine.chat.completions.create({
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.0,
+      });
+
+      const rawOutput = reply.choices[0].message.content.trim();
+      const jsonMatch = rawOutput.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) throw new Error("Invalid JSON from WebLLM");
+      return JSON.parse(jsonMatch[0]);
+    }
+
+    // Safely traverse DOM parentNode chain without CSS selector colon issues
+    function isInsideTableCell(el) {
+      let curr = el ? el.parentNode : null;
+      while (curr) {
+        if (curr.nodeName === "w:tc" || curr.localName === "tc") {
+          return true;
+        }
+        curr = curr.parentNode;
+      }
+      return false;
+    }
+
+    // Populate .docx fields and return both updated .docx Blob AND rendered PDF bytes
+    async function populateDocxAndRenderPdf(docxFile, fields) {
+      if (typeof JSZip === "undefined") {
+        throw new Error("jszip.min.js is missing. Please upload jszip.min.js to your GitHub repository.");
+      }
+
+      const arrayBuffer = await docxFile.arrayBuffer();
+      const zip = await JSZip.loadAsync(arrayBuffer);
+      const docXmlStr = await zip.file("word/document.xml").async("string");
+
+      const parser = new DOMParser();
+      const xmlDoc = parser.parseFromString(docXmlStr, "application/xml");
       const wNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-      const setCellOrParagraphText = (containerEl, newValue) => {
-        if (!newValue) return;
+      const setCellOrParagraphValue = (containerEl, value) => {
+        if (!value) return;
         let p = containerEl.getElementsByTagName("w:p")[0];
         if (!p) {
           p = xmlDoc.createElementNS(wNS, "w:p");
@@ -324,279 +358,176 @@
         Array.from(p.getElementsByTagName("w:r")).forEach(r => p.removeChild(r));
         const r = xmlDoc.createElementNS(wNS, "w:r");
         const t = xmlDoc.createElementNS(wNS, "w:t");
-        t.textContent = String(newValue);
+        t.textContent = String(value);
         r.appendChild(t);
         p.appendChild(r);
       };
 
-      const matchFieldForLabel = (labelLower) => {
-        if (labelLower.includes("program")) return fields.program;
-        if (labelLower.includes("semester")) return fields.semester;
-        if (labelLower.includes("course code") || labelLower.includes("course name") || labelLower.includes("course title")) {
-          return fields.course_code_and_name;
-        }
-        if (labelLower.includes("in-charge") || labelLower.includes("in charge") || labelLower.includes("(ic)") || labelLower.includes("coordinator")) {
-          return fields.course_in_charge;
-        }
-        if (labelLower.includes("instructor") || labelLower.includes("faculty")) {
-          return fields.course_instructors;
-        }
-        return null;
-      };
+      const fieldRules = [
+        { keys: ["program"], value: fields.program },
+        { keys: ["semester"], value: fields.semester },
+        { keys: ["course code", "course name", "course title"], value: fields.courseCodeName },
+        { keys: ["in-charge", "in charge", "(ic)"], value: fields.courseIC },
+        { keys: ["instructor"], value: fields.instructors }
+      ];
 
+      // 1. Update matching table cells in .docx
       const rows = Array.from(xmlDoc.getElementsByTagName("w:tr"));
       rows.forEach((row) => {
         const cells = Array.from(row.getElementsByTagName("w:tc"));
         for (let i = 0; i < cells.length; i++) {
-          const cellText = cells[i].textContent.trim();
-          const lower = cellText.toLowerCase();
-          if (lower.includes("particulars") || lower.includes("page no") || lower.includes("sl. no")) continue;
-
-          const matchedVal = matchFieldForLabel(lower);
-          if (!matchedVal) continue;
-
-          if (i + 1 < cells.length && cells[i + 1].textContent.trim().length <= 3) {
-            setCellOrParagraphText(cells[i + 1], matchedVal);
-            break;
-          } else if (cellText.includes(":")) {
-            const prefix = cellText.split(":")[0] + ": ";
-            setCellOrParagraphText(cells[i], prefix + matchedVal);
-            break;
+          const cellText = cells[i].textContent.trim().toLowerCase();
+          for (const rule of fieldRules) {
+            if (rule.value && rule.keys.some(k => cellText.includes(k))) {
+              if (i + 1 < cells.length && cells[i + 1].textContent.trim().length < 40) {
+                setCellOrParagraphValue(cells[i + 1], rule.value);
+              } else if (cellText.includes(":")) {
+                const prefix = cells[i].textContent.split(":")[0];
+                setCellOrParagraphValue(cells[i], `${prefix}: ${rule.value}`);
+              }
+            }
           }
         }
       });
 
+      // 2. Also update standalone labeled paragraphs (outside tables)
       const paragraphs = Array.from(xmlDoc.getElementsByTagName("w:p"));
       paragraphs.forEach((p) => {
-        if (p.closest && p.closest("w\:tc")) return;
-        const text = p.textContent.trim();
-        if (!text.includes(":")) return;
-        const lower = text.toLowerCase();
-        const matchedVal = matchFieldForLabel(lower);
-        if (!matchedVal) return;
-
-        const prefix = text.split(":")[0] + ": ";
-        Array.from(p.getElementsByTagName("w:r")).forEach(r => p.removeChild(r));
-        const r = xmlDoc.createElementNS(wNS, "w:r");
-        const t = xmlDoc.createElementNS(wNS, "w:t");
-        t.textContent = prefix + matchedVal;
-        r.appendChild(t);
-        p.appendChild(r);
-      });
-    }
-
-    async function renderUpdatedDocxToPdfPage(xmlDoc, targetPdfDoc, normalizeWidth) {
-      const fontRegular = await targetPdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
-      const fontBold = await targetPdfDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);
-
-      const pageWidth = normalizeWidth ? 595.28 : 595.28;
-      const pageHeight = 841.89; // A4
-      const margin = 42;
-      const usableWidth = pageWidth - margin * 2;
-      let page = targetPdfDoc.addPage([pageWidth, pageHeight]);
-      let y = pageHeight - margin;
-
-      const wrapText = (text, font, size, maxWidth) => {
-        const clean = String(text || "").replace(/\s+/g, " ").trim();
-        if (!clean) return [""];
-        const words = clean.split(" ");
-        const lines = [];
-        let current = "";
-        for (const w of words) {
-          const test = current ? current + " " + w : w;
-          if (font.widthOfTextAtSize(test, size) <= maxWidth) {
-            current = test;
-          } else {
-            if (current) lines.push(current);
-            current = w;
+        if (isInsideTableCell(p)) return;
+        const pText = p.textContent.trim();
+        const lower = pText.toLowerCase();
+        for (const rule of fieldRules) {
+          if (rule.value && rule.keys.some(k => lower.includes(k)) && pText.includes(":")) {
+            const prefix = pText.split(":")[0];
+            Array.from(p.getElementsByTagName("w:r")).forEach(r => p.removeChild(r));
+            const r = xmlDoc.createElementNS(wNS, "w:r");
+            const t = xmlDoc.createElementNS(wNS, "w:t");
+            t.textContent = `${prefix}: ${rule.value}`;
+            r.appendChild(t);
+            p.appendChild(r);
           }
         }
-        if (current) lines.push(current);
-        return lines;
-      };
+      });
 
-      const ensureSpace = (neededHeight) => {
-        if (y - neededHeight < margin) {
-          page = targetPdfDoc.addPage([pageWidth, pageHeight]);
-          y = pageHeight - margin;
+      const serializer = new XMLSerializer();
+      const updatedXml = serializer.serializeToString(xmlDoc);
+      zip.file("word/document.xml", updatedXml);
+      const updatedDocxBlob = await zip.generateAsync({ type: "blob" });
+
+      // 3. Render the populated .docx XML into a crisp A4 PDF page via pdf-lib
+      const indexPdfDoc = await PDFLib.PDFDocument.create();
+      const page = indexPdfDoc.addPage([595.28, 841.89]); // A4 portrait
+      const fontRegular = await indexPdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+      const fontBold = await indexPdfDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+
+      const marginX = 45;
+      const contentWidth = 595.28 - marginX * 2;
+      let cursorY = 795;
+
+      const wrapText = (str, font, size, maxWidth) => {
+        const words = String(str || "").split(/\s+/);
+        const lines = [];
+        let line = "";
+        for (const w of words) {
+          const test = line ? `${line} ${w}` : w;
+          if (font.widthOfTextAtSize(test, size) <= maxWidth) {
+            line = test;
+          } else {
+            if (line) lines.push(line);
+            line = w;
+          }
         }
+        if (line) lines.push(line);
+        return lines.length ? lines : [""];
       };
 
       const body = xmlDoc.getElementsByTagName("w:body")[0];
-      if (!body) return;
+      const children = body ? Array.from(body.childNodes) : [];
 
-      const children = Array.from(body.childNodes);
       for (const node of children) {
         if (node.nodeName === "w:p") {
-          const txt = node.textContent.trim();
-          if (!txt) {
-            y -= 8;
+          const text = node.textContent.replace(/\s+/g, " ").trim();
+          if (!text) {
+            cursorY -= 8;
             continue;
           }
-          const isBold = node.getElementsByTagName("w:b").length > 0 || txt === txt.toUpperCase();
-          const font = isBold ? fontBold : fontRegular;
-          const size = isBold && txt.length < 70 ? 11 : 10;
-          const lines = wrapText(txt, font, size, usableWidth);
+          const isHeading = text.length < 75 && (text === text.toUpperCase() || text.toLowerCase().includes("course file") || text.toLowerCase().includes("index"));
+          const fSize = isHeading ? 12 : 10;
+          const fUse = isHeading ? fontBold : fontRegular;
+          const lines = wrapText(text, fUse, fSize, contentWidth);
 
-          for (const line of lines) {
-            ensureSpace(size + 5);
-            page.drawText(line, {
-              x: margin,
-              y: y - size,
-              size,
-              font,
-              color: PDFLib.rgb(0.1, 0.1, 0.1),
-            });
-            y -= size + 5;
+          for (const l of lines) {
+            if (cursorY < 45) break;
+            const drawX = isHeading ? (595.28 - fUse.widthOfTextAtSize(l, fSize)) / 2 : marginX;
+            page.drawText(l, { x: drawX, y: cursorY, size: fSize, font: fUse, color: PDFLib.rgb(0.1, 0.1, 0.1) });
+            cursorY -= fSize + 5;
           }
-          y -= 3;
+          cursorY -= 3;
         } else if (node.nodeName === "w:tbl") {
-          y -= 4;
-          const rows = Array.from(node.getElementsByTagName("w:tr"));
-          for (let rIdx = 0; rIdx < rows.length; rIdx++) {
-            const cells = Array.from(rows[rIdx].getElementsByTagName("w:tc"));
+          const tblRows = Array.from(node.getElementsByTagName("w:tr"));
+          for (let rIdx = 0; rIdx < tblRows.length; rIdx++) {
+            const cells = Array.from(tblRows[rIdx].getElementsByTagName("w:tc"));
             if (cells.length === 0) continue;
 
-            // Compute proportional column widths (narrow first/last columns if 3+ cols)
-            let colWidths = [];
-            if (cells.length === 3) {
-              colWidths = [usableWidth * 0.11, usableWidth * 0.71, usableWidth * 0.18];
-            } else if (cells.length === 2) {
-              colWidths = [usableWidth * 0.35, usableWidth * 0.65];
-            } else {
-              colWidths = cells.map(() => usableWidth / cells.length);
-            }
+            const colWidths = cells.length === 3
+              ? [48, contentWidth - 133, 85]
+              : cells.length === 2
+                ? [180, contentWidth - 180]
+                : cells.map(() => contentWidth / cells.length);
 
-            const isHeaderRow = rIdx === 0 || rows[rIdx].getElementsByTagName("w:b").length > 0;
-            const cellFont = isHeaderRow ? fontBold : fontRegular;
-            const fontSize = 9;
-            const cellPad = 5;
+            const isHeaderRow = rIdx === 0;
+            const rowFont = isHeaderRow ? fontBold : fontRegular;
+            const rowFontSize = 9.5;
 
             const cellLines = cells.map((c, cIdx) =>
-              wrapText(c.textContent.trim(), cellFont, fontSize, colWidths[cIdx] - cellPad * 2)
+              wrapText(c.textContent.replace(/\s+/g, " ").trim(), rowFont, rowFontSize, colWidths[cIdx] - 10)
             );
-            const maxLines = Math.max(...cellLines.map(l => l.length), 1);
-            const rowHeight = maxLines * (fontSize + 3) + cellPad * 2;
+            const maxLines = Math.max(...cellLines.map(cl => cl.length));
+            const rowHeight = Math.max(20, maxLines * (rowFontSize + 4) + 8);
 
-            ensureSpace(rowHeight);
+            if (cursorY - rowHeight < 40) break;
 
-            let xCursor = margin;
+            let cellX = marginX;
             for (let cIdx = 0; cIdx < cells.length; cIdx++) {
-              const cw = colWidths[cIdx];
+              const w = colWidths[cIdx];
               page.drawRectangle({
-                x: xCursor,
-                y: y - rowHeight,
-                width: cw,
+                x: cellX,
+                y: cursorY - rowHeight,
+                width: w,
                 height: rowHeight,
                 borderColor: PDFLib.rgb(0.35, 0.35, 0.35),
-                borderWidth: 0.7,
-                color: isHeaderRow ? PDFLib.rgb(0.93, 0.95, 0.98) : undefined,
+                borderWidth: 0.75,
+                color: isHeaderRow ? PDFLib.rgb(0.93, 0.95, 0.98) : undefined
               });
 
-              let textY = y - cellPad - fontSize;
+              let textY = cursorY - rowFontSize - 5;
               for (const line of cellLines[cIdx]) {
                 page.drawText(line, {
-                  x: xCursor + cellPad,
+                  x: cellX + 5,
                   y: textY,
-                  size: fontSize,
-                  font: cellFont,
-                  color: PDFLib.rgb(0.1, 0.1, 0.1),
+                  size: rowFontSize,
+                  font: rowFont,
+                  color: PDFLib.rgb(0.1, 0.1, 0.1)
                 });
-                textY -= fontSize + 3;
+                textY -= rowFontSize + 4;
               }
-              xCursor += cw;
+              cellX += w;
             }
-            y -= rowHeight;
+            cursorY -= rowHeight;
           }
-          y -= 8;
+          cursorY -= 8;
         }
       }
-    }
 
-    async function processIndexAndBuildPdf(docxFile, coursePlanFile, targetPdfDoc, normalizeWidth, modelId, progressEl, previewEl) {
-      if (typeof JSZip === "undefined") {
-        throw new Error("jszip.min.js failed to load. Please upload jszip.min.js in your GitHub repository.");
-      }
-
-      progressEl.textContent = "Reading Course_Plan.pdf text...";
-      const planBuf = await coursePlanFile.arrayBuffer();
-      const planText = await extractTextFromPdfBytes(planBuf);
-
-      let extractedFields = null;
-      let usedEngineLabel = "WebLLM";
-
-      try {
-        if (!navigator.gpu) throw new Error("WebGPU unavailable");
-        progressEl.textContent = "Connecting to WebLLM engine...";
-        const webllm = await import("https://esm.run/@mlc-ai/web-llm");
-
-        if (!cachedEngine || cachedModelId !== modelId) {
-          progressEl.textContent = `Downloading/Loading ${modelId} (first run caches model in browser)...`;
-          cachedEngine = await webllm.CreateMLCEngine(modelId, {
-            initProgressCallback: (report) => {
-              progressEl.textContent = report.text;
-            }
-          });
-          cachedModelId = modelId;
-        }
-
-        progressEl.textContent = "Extracting Program, Semester, Course & Faculty details with WebLLM...";
-        const prompt = `Extract the following 5 fields from this Course Plan text. Return ONLY a valid JSON object with these exact keys:
-{
-  "program": "",
-  "semester": "",
-  "course_code_and_name": "",
-  "course_in_charge": "",
-  "course_instructors": ""
-}
-If a field is not found, leave it as "". Do not include any explanation or markdown.
-
-Course Plan Text:
-${planText}`;
-
-        const reply = await cachedEngine.chat.completions.create({
-          messages: [{ role: "user", content: prompt }],
-          temperature: 0.0,
-        });
-
-        const rawOutput = reply.choices[0].message.content.trim();
-        const jsonMatch = rawOutput.match(/\{[\s\S]*\}/);
-        if (!jsonMatch) throw new Error("Invalid JSON from WebLLM");
-        extractedFields = JSON.parse(jsonMatch[0]);
-      } catch (webllmErr) {
-        usedEngineLabel = "Offline Text Extractor (WebLLM blocked/unavailable on this network)";
-        progressEl.textContent = `WebLLM unavailable (${webllmErr.message}). Extracting fields offline...`;
-        extractedFields = extractFieldsOffline(planText);
-      }
-
-      previewEl.style.display = "block";
-      previewEl.innerHTML = `
-        <b>Extracted Details (${usedEngineLabel}):</b><br>
-        • <b>Program:</b> ${extractedFields.program || "<i>Not detected</i>"}<br>
-        • <b>Semester:</b> ${extractedFields.semester || "<i>Not detected</i>"}<br>
-        • <b>Course Code &amp; Name:</b> ${extractedFields.course_code_and_name || "<i>Not detected</i>"}<br>
-        • <b>Course In-Charge (IC):</b> ${extractedFields.course_in_charge || "<i>Not detected</i>"}<br>
-        • <b>Course Instructor(s):</b> ${extractedFields.course_instructors || "<i>Not detected</i>"}
-      `;
-
-      progressEl.textContent = "Populating Index Page and inserting as Page 1 (unnumbered)...";
-      const docxBuf = await docxFile.arrayBuffer();
-      const zip = await JSZip.loadAsync(docxBuf);
-      const docXmlStr = await zip.file("word/document.xml").async("string");
-
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(docXmlStr, "application/xml");
-      applyFieldsToDocxXml(xmlDoc, extractedFields);
-
-      await renderUpdatedDocxToPdfPage(xmlDoc, targetPdfDoc, normalizeWidth);
-      progressEl.textContent = `Index Page filled & prepended as Page 1 using ${usedEngineLabel}!`;
+      const indexPdfBytes = await indexPdfDoc.save();
+      return { updatedDocxBlob, indexPdfBytes };
     }
 
     async function generateCourseFile() {
       const btn = document.getElementById("generateBtn");
       const status = document.getElementById("status");
       const aiProgress = document.getElementById("aiProgress");
-      const previewEl = document.getElementById("extractedPreview");
+      const extractedPreview = document.getElementById("extractedPreview");
       const normalize = document.getElementById("normalize").checked;
       const addPageNumbers = document.getElementById("addPageNumbers").checked;
       const docxInput = document.getElementById("indexDocxInput");
@@ -606,46 +537,80 @@ ${planText}`;
       let outName = document.getElementById("outName").value.trim() || "Course_File.pdf";
       if (!outName.toLowerCase().endsWith(".pdf")) outName += ".pdf";
 
+      if (typeof PDFLib === "undefined") {
+        status.innerHTML = '<span style="color:red;"><b>Error:</b> pdf-lib.min.js failed to load.</span>';
+        return;
+      }
+
+      const pdfFiles = getSortedFiles();
+      if (pdfFiles.length === 0) {
+        status.innerHTML = '<span style="color:red;">Please select a folder containing at least one PDF file.</span>';
+        return;
+      }
+
       btn.disabled = true;
       aiProgress.textContent = "";
-      previewEl.style.display = "none";
-      status.textContent = "Initializing libraries...";
+      extractedPreview.style.display = "none";
 
       try {
-        await ensureLibrariesLoaded();
+        let indexPdfBytes = null;
+        let updatedDocxBlob = null;
+        let docxFileName = "";
 
-        const pdfFiles = getSortedFiles();
-        if (pdfFiles.length === 0) {
-          status.innerHTML = '<span style="color:red;">Please select a folder containing at least one PDF file.</span>';
-          btn.disabled = false;
-          return;
+        if (docxInput.files.length > 0) {
+          docxFileName = docxInput.files[0].name;
+          const activePlanFile = planInput.files.length > 0 ? planInput.files[0] : autoDetectedPlanFile;
+          if (!activePlanFile) {
+            throw new Error("Please select Course_Plan.pdf (or include Course_Plan.pdf inside your selected folder) so the Index Page fields can be filled.");
+          }
+
+          status.textContent = "Step 1/2: Extracting course details from Course_Plan.pdf and building Index Page...";
+          aiProgress.textContent = `Reading ${activePlanFile.name}...`;
+          const planText = await extractTextFromPdf(activePlanFile);
+
+          let extractedFields = null;
+          let engineLabel = "WebLLM";
+          try {
+            extractedFields = await extractFieldsWithWebLLM(planText, modelId, aiProgress);
+          } catch (webllmErr) {
+            engineLabel = "Offline Extractor";
+            aiProgress.textContent = `WebLLM unavailable (${webllmErr.message}). Using built-in offline extractor...`;
+            extractedFields = extractFieldsOffline(planText);
+          }
+
+          extractedPreview.style.display = "block";
+          extractedPreview.innerHTML = `
+            <b>Extracted from ${activePlanFile.name} (${engineLabel}):</b>
+            <ul>
+              <li><b>Program:</b> ${extractedFields.program || "<i>Not detected</i>"}</li>
+              <li><b>Semester:</b> ${extractedFields.semester || "<i>Not detected</i>"}</li>
+              <li><b>Course Code &amp; Name:</b> ${extractedFields.courseCodeName || "<i>Not detected</i>"}</li>
+              <li><b>Course In-Charge (IC):</b> ${extractedFields.courseIC || "<i>Not detected</i>"}</li>
+              <li><b>Course Instructor(s):</b> ${extractedFields.instructors || "<i>Not detected</i>"}</li>
+            </ul>
+          `;
+
+          const result = await populateDocxAndRenderPdf(docxInput.files[0], extractedFields);
+          updatedDocxBlob = result.updatedDocxBlob;
+          indexPdfBytes = result.indexPdfBytes;
+          aiProgress.textContent = "Index Page filled and converted to PDF!";
         }
 
-        const hasDocx = docxInput.files.length > 0;
-        const chosenPlanFile = planInput.files.length > 0 ? planInput.files[0] : autoDetectedCoursePlan;
-
-        if (hasDocx && !chosenPlanFile) {
-          status.innerHTML = '<span style="color:red;">Please select <b>Course_Plan.pdf</b> (or include it in your selected folder) so the Index Page fields can be extracted.</span>';
-          btn.disabled = false;
-          return;
-        }
-
+        status.textContent = `Merging ${pdfFiles.length} PDFs${indexPdfBytes ? " with Index Page as Page 1" : ""}...`;
         const mergedPdf = await PDFLib.PDFDocument.create();
         const targetWidth = 595.28;
         const pageNumberFlags = [];
 
-        // 1. Prepend populated Index Page as the first page(s) WITHOUT page numbers
-        if (hasDocx && chosenPlanFile) {
-          status.textContent = "Filling Index Page from Course_Plan.pdf and adding as first page...";
-          await processIndexAndBuildPdf(docxInput.files[0], chosenPlanFile, mergedPdf, normalize, modelId, aiProgress, previewEl);
-          const indexPageCount = mergedPdf.getPageCount();
-          for (let i = 0; i < indexPageCount; i++) {
-            pageNumberFlags.push(false); // Never add page numbers to Index Page
+        // Prepend populated Index Page as Page 1 (unnumbered)
+        if (indexPdfBytes) {
+          const idxPdf = await PDFLib.PDFDocument.load(indexPdfBytes);
+          const idxPages = await mergedPdf.copyPages(idxPdf, idxPdf.getPageIndices());
+          for (const page of idxPages) {
+            mergedPdf.addPage(page);
+            pageNumberFlags.push(false);
           }
         }
 
-        // 2. Append all PDFs from the course folder
-        status.textContent = `Merging ${pdfFiles.length} PDFs from course folder...`;
         const hasStartFile = pdfFiles.some(isStartFile);
         let numberingActive = !hasStartFile;
 
@@ -674,7 +639,7 @@ ${planText}`;
           }
         }
 
-        // 3. Stamp continuous "Page X of Y" starting from 1.Individual_TT.pdf (skipping Index Page & *.Leaf.pdf)
+        // Stamp continuous "Page X of Y" starting from 1.Individual_TT.pdf
         if (addPageNumbers) {
           const font = await mergedPdf.embedFont(PDFLib.StandardFonts.Helvetica);
           const allPages = mergedPdf.getPages();
@@ -706,8 +671,17 @@ ${planText}`;
         pdfLink.download = outName;
         pdfLink.click();
 
-        const indexNote = hasDocx ? " (with filled Index Page as Page 1, unnumbered)" : "";
-        status.innerHTML = `<span style="color:green;"><b>Done!</b> Merged ${pdfFiles.length} PDFs${indexNote} — <b>${mergedPdf.getPageCount()} total pages</b> into <b>${outName}</b>.</span>`;
+        let statusMsg = `<span style="color:green;"><b>Done!</b> Generated <b>${outName}</b> (${mergedPdf.getPageCount()} total pages${indexPdfBytes ? ", with populated Index Page as Page 1" : ""}).</span>`;
+
+        if (updatedDocxBlob) {
+          const docxLink = document.createElement("a");
+          docxLink.href = URL.createObjectURL(updatedDocxBlob);
+          docxLink.download = `Updated_${docxFileName}`;
+          docxLink.click();
+          statusMsg += `<br><span style="color:#0969da;">Also saved editable Word copy: <b>Updated_${docxFileName}</b>.</span>`;
+        }
+
+        status.innerHTML = statusMsg;
       } catch (err) {
         status.innerHTML = `<span style="color:red;"><b>Error:</b> ${err.message}</span>`;
       } finally {
